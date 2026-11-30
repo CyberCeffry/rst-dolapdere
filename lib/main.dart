@@ -11,6 +11,7 @@ import 'core/services/background_sync.dart'; // Android arka plan eşitleme plan
 // ignore: unused_import
 import 'core/theme/app_theme.dart';
 import 'core/theme/space_theme.dart'; // Açık/koyu tema tanımları
+import 'core/utils/window_focus_helper.dart';
 import 'firebase_options.dart'; // Firebase proje ayarları (platform bazlı)
 import 'shared/layouts/main_layout.dart'; // Ana iskelet: menü + sayfa alanı
 
@@ -69,6 +70,11 @@ Future<void> main() async {
       BackgroundSync.schedule(store.syncIntervalMinutes),
     ); // Seçili dakika aralığında periyodik görevi kur (beklemeden)
   }
+  // İlk çizimden sonra pencere her koşulda Maksimum (maximized) moda geçsin.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(WindowFocusHelper.maximize());
+    WindowFocusHelper.keepMaximizedOnReopen(); // Tekrar açılışlarda da büyüt
+  });
   runApp(
     RSTDolapdereApp(store: store),
   ); // Arayüzü ekrana basar; uygulama burada başlar

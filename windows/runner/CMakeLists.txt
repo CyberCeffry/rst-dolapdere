@@ -39,3 +39,5 @@ target_compile_options(${BINARY_NAME} PRIVATE /utf-8)
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
+
+target_link_options(${BINARY_NAME} PRIVATE "/ignore:4099")
