@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/services/app_store.dart';
+import '../../../core/services/auth_service.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/turkish_text.dart';
 import '../../../models/ad_price_model.dart';
@@ -230,6 +231,7 @@ class _AdPriceScreenState extends State<AdPriceScreen> {
                       ],
                     ),
                   ),
+                  if (AuthService.can(complete ? AppPermission.edit : AppPermission.add))
                   FilledButton.icon(
                     onPressed: () => _edit(space),
                     icon: Icon(

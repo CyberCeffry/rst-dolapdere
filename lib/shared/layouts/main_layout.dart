@@ -13,6 +13,9 @@ import '../../features/records/management_screens.dart';
 import '../../features/prices/screens/ad_price_screen.dart';
 import '../../features/reservations/screens/reservation_screen.dart';
 import '../../features/settings/screens/settings_screen.dart';
+import '../../core/services/auth_service.dart';
+import '../../features/admin/screens/admin_panel_screen.dart';
+import '../../features/auth/screens/account_screen.dart';
 import '../widgets/app_sidebar.dart';
 
 class MainLayout extends StatefulWidget {
@@ -42,7 +45,7 @@ class MainLayoutState extends State<MainLayout> {
     'Reklam Fiyatları',
   ];
 
-  bool _canAccess(String module) => true;
+  bool _canAccess(String module) => AuthService.canAccessModule(module);
 
   List<int> get _visibleIndices => [
     if (_canAccess('dashboard')) 0,
@@ -53,6 +56,8 @@ class MainLayoutState extends State<MainLayout> {
     if (_canAccess('prices')) 8,
     if (_canAccess('notifications')) 5,
     if (_canAccess('settings')) 6,
+    if (_canAccess('account')) 9, // Hesap adı butonu (Ayarlar'ın altında)
+    if (_canAccess('admin')) 10, // Yönetim paneli (yalnızca admin)
   ];
 
   @override
@@ -237,6 +242,8 @@ class MainLayoutState extends State<MainLayout> {
       6 => 'settings',
       7 => 'reservations',
       8 => 'prices',
+      9 => 'account',
+      10 => 'admin',
       _ => null,
     };
     if (module != null && !_canAccess(module)) {
@@ -284,6 +291,10 @@ class MainLayoutState extends State<MainLayout> {
         return ReservationScreen(store: widget.store);
       case 8:
         return AdPriceScreen(store: widget.store);
+      case 9:
+        return AccountScreen(auth: AuthService.instance!);
+      case 10:
+        return AdminPanelScreen(auth: AuthService.instance!);
 
       default:
         return Center(
@@ -411,6 +422,7 @@ class MainLayoutState extends State<MainLayout> {
                     selectedIndex: selectedIndex,
                     visibleIndices: visibleIndices,
                     onDestinationSelected: _selectPage,
+                    accountName: AuthService.currentUsername,
                   ),
                 Expanded(
                   child: Column(

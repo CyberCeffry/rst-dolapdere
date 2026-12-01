@@ -6,11 +6,13 @@ class AppSidebar extends StatelessWidget {
     required this.selectedIndex,
     required this.onDestinationSelected,
     this.visibleIndices = const [0, 1, 2, 3, 4, 5, 6],
+    this.accountName,
   });
 
   final int selectedIndex;
   final ValueChanged<int> onDestinationSelected;
   final List<int> visibleIndices;
+  final String? accountName; // Giriş yapan hesabın adı (Ayarlar'ın altındaki buton)
 
   static const destinations = <NavigationDestination>[
     NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Panel'),
@@ -43,6 +45,14 @@ class AppSidebar extends StatelessWidget {
       icon: Icon(Icons.sell_outlined),
       label: 'Fiyatlar',
     ),
+    NavigationDestination(
+      icon: Icon(Icons.account_circle_outlined),
+      label: 'Hesabım',
+    ),
+    NavigationDestination(
+      icon: Icon(Icons.admin_panel_settings_outlined),
+      label: 'Yönetim',
+    ),
   ];
 
   static const _labels = [
@@ -55,6 +65,8 @@ class AppSidebar extends StatelessWidget {
     'Ayarlar',
     'Rezervasyonlar',
     'Reklam Fiyatları',
+    'Hesabım',
+    'Yönetim Paneli',
   ];
 
   @override
@@ -83,7 +95,7 @@ class AppSidebar extends StatelessWidget {
               _SidebarItem(
                 key: ValueKey(index),
                 icon: (destinations[index].icon as Icon).icon!,
-                label: _labels[index],
+                label: (index == 9 && accountName != null) ? accountName! : _labels[index],
                 selected: selectedIndex == index,
                 onTap: () => onDestinationSelected(index),
               ),

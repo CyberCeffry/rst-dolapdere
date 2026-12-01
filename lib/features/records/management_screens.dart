@@ -12,6 +12,8 @@ import '../../shared/widgets/searchable_picker.dart';
 import '../../shared/widgets/space_form.dart';
 import '../../shared/widgets/space_hover.dart';
 import '../../shared/widgets/space_menu.dart';
+import '../../core/services/auth_service.dart';
+import '../auth/widgets/record_info_dialog.dart';
 import '../contracts/services/contract_pdf_service.dart';
 import '../contracts/services/contract_file_service.dart';
 import 'services/ad_space_pdf_service.dart';
@@ -769,6 +771,7 @@ class _ManagementScreenState extends State<ManagementScreen> {
               icon: const Icon(Icons.close),
             ),
           if (_hasActiveFilters) _resetButton(),
+          if (AuthService.can(AppPermission.end) || AuthService.can(AppPermission.delete))
           OutlinedButton.icon(
             onPressed: _toggleSelectionMode,
             icon: Icon(_selectionMode ? Icons.close : Icons.checklist),
@@ -794,11 +797,13 @@ class _ManagementScreenState extends State<ManagementScreen> {
                   icon: const Icon(Icons.select_all),
                   label: Text(allSelected ? 'Seçimi kaldır' : 'Tümünü seç'),
                 ),
+                if (AuthService.can(AppPermission.end))
                 FilledButton.icon(
                   onPressed: selected.isEmpty ? null : () => _bulkEnd(selected),
                   icon: const Icon(Icons.event_available_outlined),
                   label: const Text('Bitir'),
                 ),
+                if (AuthService.can(AppPermission.delete))
                 FilledButton.icon(
                   style: FilledButton.styleFrom(
                     backgroundColor: AppColors.danger,
@@ -1019,7 +1024,56 @@ class _ManagementScreenState extends State<ManagementScreen> {
     return widget.store.adSpaceFor(contract.adSpaceId)?.name ?? 'Sözleşme';
   }
 
-  List<SpaceMenuItem<String>> _menuItems(dynamic record) {
+  /// Her kaydın menüsüne "Kayıt bilgisi" (işlem geçmişi) eklenir.
+  List<SpaceMenuItem<String>> _menuItems(dynamic record) => [
+    ..._menuItemsBase(record).where(_menuAllowed),
+    const SpaceMenuItem(
+      value: 'recordinfo',
+      label: 'Kayıt bilgisi',
+      icon: Icons.history_edu_outlined,
+    ),
+  ];
+
+  /// Rolün yetkisi olmayan menü öğeleri (düzenle, sil, bitir, uzat, tahsilat)
+  /// gösterilmez. Detay, PDF ve kayıt bilgisi herkese açıktır.
+  bool _menuAllowed(SpaceMenuItem<String> item) => switch (item.value) {
+    'edit' => AuthService.can(AppPermission.edit),
+    'delete' => AuthService.can(AppPermission.delete),
+    'end' || 'toggle' => AuthService.can(AppPermission.end),
+    'renew' => AuthService.can(AppPermission.extend),
+    'payment' => AuthService.can(AppPermission.payment),
+    _ => true,
+  };
+
+  void _showRecordInfo(dynamic record) {
+    if (record is ContractModel) {
+      final customer =
+          widget.store.customerFor(record.customerId)?.name ?? 'Silinmiş müşteri';
+      showRecordInfoDialog(
+        context,
+        entityId: record.id,
+        title: '${_recordTitle(record)}  •  $customer',
+        kind: 'Sözleşme',
+        contract: record,
+      );
+    } else if (record is CustomerModel) {
+      showRecordInfoDialog(
+        context,
+        entityId: record.id,
+        title: record.name,
+        kind: 'Müşteri',
+      );
+    } else if (record is AdSpaceModel) {
+      showRecordInfoDialog(
+        context,
+        entityId: record.id,
+        title: record.name,
+        kind: 'Reklam alanı',
+      );
+    }
+  }
+
+  List<SpaceMenuItem<String>> _menuItemsBase(dynamic record) {
     if (record is ContractModel) {
       final ended =
           record.isFinalized || DateHelper.daysUntil(record.endDate) < 0;
@@ -1096,7 +1150,9 @@ class _ManagementScreenState extends State<ManagementScreen> {
   Widget _paymentButton(ContractModel contract) {
     final color = _paymentColor(contract);
     return OutlinedButton.icon(
-      onPressed: () => _showPaymentDialog(contract),
+      onPressed: AuthService.can(AppPermission.payment)
+          ? () => _showPaymentDialog(contract)
+          : null,
       icon: Icon(
         contract.isCollected ? Icons.check_circle : Icons.payments_outlined,
         size: 16,
@@ -1311,6 +1367,10 @@ class _ManagementScreenState extends State<ManagementScreen> {
                 SpaceMenuButton<String>(
                   tooltip: 'Kayıt işlemleri',
                   onSelected: (value) {
+                    if (value == 'recordinfo') {
+                      _showRecordInfo(record);
+                      return;
+                    }
                     if (record is ContractModel) {
                       switch (value) {
                         case 'details':
@@ -1383,7 +1443,7 @@ class _ManagementScreenState extends State<ManagementScreen> {
                               ),
                             ),
                           ),
-                          if (!widget.showEndedContracts)
+                          if (!widget.showEndedContracts && AuthService.can(AppPermission.add))
                             FilledButton.icon(
                               onPressed: () => _edit(null),
                               icon: const Icon(Icons.add),

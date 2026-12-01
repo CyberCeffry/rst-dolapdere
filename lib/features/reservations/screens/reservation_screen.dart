@@ -10,6 +10,8 @@ import '../../../shared/widgets/searchable_picker.dart';
 import '../../../shared/widgets/space_form.dart';
 import '../../../shared/widgets/space_hover.dart';
 import '../../../shared/widgets/space_menu.dart';
+import '../../../core/services/auth_service.dart';
+import '../../auth/widgets/record_info_dialog.dart';
 import '../../records/management_screens.dart';
 import '../services/reservation_pdf_service.dart';
 
@@ -408,7 +410,9 @@ class _ReservationScreenState extends State<ReservationScreen> {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (narrow)
+            if (!AuthService.can(AppPermission.add))
+              const SizedBox.shrink()
+            else if (narrow)
               IconButton(
                 tooltip: 'Sözleşme başlat',
                 onPressed: () => _startContract(reservation),
@@ -426,20 +430,36 @@ class _ReservationScreenState extends State<ReservationScreen> {
             SpaceMenuButton<String>(
               tooltip: 'Kayıt işlemleri',
               onSelected: (value) {
+                if (value == 'recordinfo') {
+                  showRecordInfoDialog(
+                    context,
+                    entityId: reservation.id,
+                    title:
+                        '${space?.name ?? 'Silinmiş reklam alanı'}  •  ${reserver?.name ?? 'Bilinmiyor'}',
+                    kind: 'Rezervasyon',
+                  );
+                }
                 if (value == 'edit') _openForm(reservation);
                 if (value == 'delete') _delete(reservation);
               },
-              items: const [
-                SpaceMenuItem(
+              items: [
+                if (AuthService.can(AppPermission.edit))
+                const SpaceMenuItem(
                   value: 'edit',
                   label: 'Düzenle',
                   icon: Icons.edit_outlined,
                 ),
-                SpaceMenuItem(
+                if (AuthService.can(AppPermission.delete))
+                const SpaceMenuItem(
                   value: 'delete',
                   label: 'Sil',
                   icon: Icons.delete_outline,
                   destructive: true,
+                ),
+                SpaceMenuItem(
+                  value: 'recordinfo',
+                  label: 'Kayıt bilgisi',
+                  icon: Icons.history_edu_outlined,
                 ),
               ],
             ),
@@ -503,7 +523,8 @@ class _ReservationScreenState extends State<ReservationScreen> {
                         icon: const Icon(Icons.picture_as_pdf_outlined),
                         label: const Text('PDF'),
                       ),
-                      FilledButton.icon(
+                      if (AuthService.can(AppPermission.add))
+                        FilledButton.icon(
                         onPressed: () => _openForm(),
                         icon: const Icon(Icons.add),
                         label: const Text('Yeni Rezervasyon'),
@@ -551,7 +572,8 @@ class _ReservationScreenState extends State<ReservationScreen> {
                     ],
                     onChanged: (value) => setState(() => _sort = value),
                   ),
-                  OutlinedButton.icon(
+                  if (AuthService.can(AppPermission.add) || AuthService.can(AppPermission.delete))
+                    OutlinedButton.icon(
                     onPressed: _toggleSelectionMode,
                     icon: Icon(_selectionMode ? Icons.close : Icons.checklist),
                     label: Text(
@@ -599,6 +621,7 @@ class _ReservationScreenState extends State<ReservationScreen> {
                                 : 'Tümünü seç',
                           ),
                         ),
+                        if (AuthService.can(AppPermission.add))
                         FilledButton.icon(
                           onPressed: _selected(records).isEmpty
                               ? null
@@ -606,6 +629,7 @@ class _ReservationScreenState extends State<ReservationScreen> {
                           icon: const Icon(Icons.play_circle_outline),
                           label: const Text('Sözleşme başlat'),
                         ),
+                        if (AuthService.can(AppPermission.delete))
                         FilledButton.icon(
                           style: FilledButton.styleFrom(
                             backgroundColor: AppColors.danger,

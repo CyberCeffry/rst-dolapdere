@@ -12,6 +12,7 @@ import '../../models/ad_price_model.dart';
 import '../../models/reservation_model.dart';
 import '../../models/customer_model.dart'; // Müşteri modeli
 import '../utils/date_helper.dart'; // Tarih yardımcıları
+import 'auth_service.dart'; // Rol yetkisi + işlem günlüğü
 import 'background_sync.dart'; // Android arka plan eşitleme
 
 /// Eşitleme durumu. Arayüz bunu dinler; böylece durum değişince tüm uygulama
@@ -958,7 +959,322 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // Müşteri ekle/güncelle.
+  // ===================== Yetki kontrolü + işlem kaydı =====================
+  // Aşağıdaki herkese açık metotlar, asıl işi yapan "_...Raw" metotlarından
+  // önce rol yetkisini denetler, sonra yapılan işlemi yönetim paneli loguna
+  // yazar. Verinin saklanma biçimi (SharedPreferences / Firestore) aynıdır.
+
+  static String _auditDate(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}.'
+      '${date.month.toString().padLeft(2, '0')}.${date.year}';
+
+  static String _auditMoney(num value) =>
+      '${value.toStringAsFixed(2).replaceAll('.', ',')} ₺';
+
+  static String _auditPaymentState(int state) => switch (state) {
+    1 => 'ödendi',
+    2 => 'bedelsiz',
+    _ => 'ödenmedi',
+  };
+
+  String _auditContractName(ContractModel contract) =>
+      '${adSpaceFor(contract.adSpaceId)?.name ?? 'Silinmiş alan'} • '
+      '${customerFor(contract.customerId)?.name ?? 'Silinmiş müşteri'}';
+
+  Map<String, Object?> _auditContractFields(ContractModel contract) => {
+    'Başlangıç': _auditDate(contract.startDate),
+    'Bitiş': _auditDate(contract.endDate),
+    'Tutar': _auditMoney(contract.monthlyPrice),
+    'Taksit': contract.installmentCount,
+    'Not': contract.notes,
+    'Durum': contract.isFinalized
+        ? 'Bitti'
+        : (contract.isActive ? 'Aktif' : 'Pasif'),
+  };
+
+  Map<String, Object?> _auditCustomerFields(CustomerModel customer) => {
+    'Ad': customer.name,
+    'Firma': customer.company,
+    'Adres': customer.address,
+    'Telefon': customer.phone,
+    'E-posta': customer.email,
+    'Not': customer.notes,
+  };
+
+  Map<String, Object?> _auditAdSpaceFields(AdSpaceModel space) => {
+    'Ad': space.name,
+    'Konum': space.location,
+    'Açıklama': space.description,
+    'Fiyat': _auditMoney(space.monthlyPrice),
+  };
+
+  Map<String, Object?> _auditPriceFields(AdPriceModel price) => {
+    '1 aylık': _auditMoney(price.monthly),
+    '3 aylık': _auditMoney(price.threeMonth),
+    '6 aylık': _auditMoney(price.sixMonth),
+    '12 aylık': _auditMoney(price.twelveMonth),
+  };
+
+  Map<String, Object?> _auditReservationFields(ReservationModel item) => {
+    'Alan': adSpaceFor(item.adSpaceId)?.name ?? '-',
+    'Rezerve eden': customerFor(item.customerId)?.name ?? '-',
+    'Not': item.notes,
+  };
+
+  // Müşteri ekle/güncelle.
   Future<void> saveCustomer(CustomerModel customer) async {
+    final before = _customers
+        .where((item) => item.id == customer.id)
+        .firstOrNull;
+    AuthService.guard(before == null ? AppPermission.add : AppPermission.edit);
+    await _saveCustomerRaw(customer);
+    AuthService.record(
+      action: before == null ? AuditAction.add : AuditAction.update,
+      entity: AuditEntity.customer,
+      entityId: customer.id,
+      entityName: customer.name,
+      details: before == null
+          ? 'Yeni müşteri eklendi.'
+          : AuthService.changes(
+              _auditCustomerFields(before),
+              _auditCustomerFields(customer),
+            ),
+    );
+  }
+
+  // Müşteri sil.
+  Future<void> deleteCustomer(String id) async {
+    AuthService.guard(AppPermission.delete);
+    final before = customerFor(id);
+    await _deleteCustomerRaw(id);
+    AuthService.record(
+      action: AuditAction.delete,
+      entity: AuditEntity.customer,
+      entityId: id,
+      entityName: before?.name ?? '',
+      details: 'Müşteri silindi.',
+    );
+  }
+
+  // Reklam alanı ekle/güncelle.
+  Future<void> saveAdSpace(AdSpaceModel adSpace) async {
+    final before = _adSpaces.where((item) => item.id == adSpace.id).firstOrNull;
+    AuthService.guard(before == null ? AppPermission.add : AppPermission.edit);
+    await _saveAdSpaceRaw(adSpace);
+    AuthService.record(
+      action: before == null ? AuditAction.add : AuditAction.update,
+      entity: AuditEntity.adSpace,
+      entityId: adSpace.id,
+      entityName: adSpace.name,
+      details: before == null
+          ? 'Yeni reklam alanı eklendi${adSpace.location.isEmpty ? '' : ' (konum: ${adSpace.location})'}.'
+          : AuthService.changes(
+              _auditAdSpaceFields(before),
+              _auditAdSpaceFields(adSpace),
+            ),
+    );
+  }
+
+  // Reklam alanı sil.
+  Future<void> deleteAdSpace(String id) async {
+    AuthService.guard(AppPermission.delete);
+    final before = adSpaceFor(id);
+    await _deleteAdSpaceRaw(id);
+    AuthService.record(
+      action: AuditAction.delete,
+      entity: AuditEntity.adSpace,
+      entityId: id,
+      entityName: before?.name ?? '',
+      details: 'Reklam alanı silindi.',
+    );
+  }
+
+  // Reklam fiyatı kaydet.
+  Future<void> saveAdPrice(AdPriceModel price) async {
+    final before = adPriceFor(price.adSpaceId);
+    AuthService.guard(before == null ? AppPermission.add : AppPermission.edit);
+    await _saveAdPriceRaw(price);
+    AuthService.record(
+      action: before == null ? AuditAction.add : AuditAction.update,
+      entity: AuditEntity.adPrice,
+      entityId: price.id,
+      entityName: adSpaceFor(price.adSpaceId)?.name ?? 'Reklam alanı',
+      details: AuthService.changes(
+        before == null
+            ? const <String, Object?>{}
+            : _auditPriceFields(before),
+        _auditPriceFields(price),
+      ),
+      refs: [price.adSpaceId],
+    );
+  }
+
+  // Rezervasyon ekle/güncelle.
+  Future<void> saveReservation(ReservationModel reservation) async {
+    final before = _reservations
+        .where((item) => item.id == reservation.id)
+        .firstOrNull;
+    AuthService.guard(before == null ? AppPermission.add : AppPermission.edit);
+    await _saveReservationRaw(reservation);
+    final fields = _auditReservationFields(reservation);
+    AuthService.record(
+      action: before == null ? AuditAction.add : AuditAction.update,
+      entity: AuditEntity.reservation,
+      entityId: reservation.id,
+      entityName: '${fields['Alan']} • ${fields['Rezerve eden']}',
+      details: before == null
+          ? 'Yeni rezervasyon eklendi.'
+          : AuthService.changes(_auditReservationFields(before), fields),
+      refs: [reservation.adSpaceId, reservation.customerId],
+    );
+  }
+
+  // Rezervasyon sil.
+  Future<void> deleteReservation(String id) async {
+    AuthService.guard(AppPermission.delete);
+    final before = _reservations.where((item) => item.id == id).firstOrNull;
+    final fields = before == null ? null : _auditReservationFields(before);
+    await _deleteReservationRaw(id);
+    if (before != null) {
+      AuthService.record(
+        action: AuditAction.delete,
+        entity: AuditEntity.reservation,
+        entityId: id,
+        entityName: '${fields?['Alan']} • ${fields?['Rezerve eden']}',
+        details: 'Rezervasyon silindi.',
+        refs: [before.adSpaceId, before.customerId],
+      );
+    }
+  }
+
+  // Sözleşme sil.
+  Future<void> deleteContract(String id) async {
+    AuthService.guard(AppPermission.delete);
+    final before = _contracts.where((item) => item.id == id).firstOrNull;
+    final name = before == null ? '' : _auditContractName(before);
+    await _deleteContractRaw(id);
+    if (before != null) {
+      AuthService.record(
+        action: AuditAction.delete,
+        entity: AuditEntity.contract,
+        entityId: id,
+        entityName: name,
+        details:
+            'Sözleşme silindi (${_auditDate(before.startDate)} – ${_auditDate(before.endDate)}, ${_auditMoney(before.monthlyPrice)}).',
+        refs: [before.adSpaceId, before.customerId],
+      );
+    }
+  }
+
+  // Sözleşme ekle/güncelle.
+  Future<void> saveContract(ContractModel contract) async {
+    final before = _contracts
+        .where((item) => item.id == contract.id)
+        .firstOrNull;
+    AuthService.guard(before == null ? AppPermission.add : AppPermission.edit);
+    await _saveContractRaw(contract);
+    AuthService.record(
+      action: before == null ? AuditAction.add : AuditAction.update,
+      entity: AuditEntity.contract,
+      entityId: contract.id,
+      entityName: _auditContractName(contract),
+      details: before == null
+          ? 'Yeni sözleşme eklendi: ${_auditDate(contract.startDate)} – ${_auditDate(contract.endDate)} • ${_auditMoney(contract.monthlyPrice)}'
+          : AuthService.changes(
+              _auditContractFields(before),
+              _auditContractFields(contract),
+            ),
+      refs: [contract.adSpaceId, contract.customerId],
+    );
+  }
+
+  // Sözleşmeyi bitir.
+  Future<void> markContractEnded(String id) async {
+    AuthService.guard(AppPermission.end);
+    final before = _contracts.where((item) => item.id == id).firstOrNull;
+    await _markContractEndedRaw(id);
+    if (before != null && !before.isFinalized) {
+      AuthService.record(
+        action: AuditAction.end,
+        entity: AuditEntity.contract,
+        entityId: id,
+        entityName: _auditContractName(before),
+        details:
+            'Sözleşme bitirildi (planlanan bitiş: ${_auditDate(before.endDate)}).',
+        refs: [before.adSpaceId, before.customerId],
+      );
+    }
+  }
+
+  // Sözleşmeyi uzat.
+  Future<void> renewContract(String sourceId, ContractModel renewed) async {
+    AuthService.guard(AppPermission.extend);
+    final before = _contracts.where((item) => item.id == sourceId).firstOrNull;
+    await _renewContractRaw(sourceId, renewed);
+    if (before != null) {
+      AuthService.record(
+        action: AuditAction.extend,
+        entity: AuditEntity.contract,
+        entityId: sourceId,
+        entityName: _auditContractName(renewed),
+        details:
+            'Bitiş: ${_auditDate(before.endDate)} → ${_auditDate(renewed.endDate)} • '
+            'Tutar: ${_auditMoney(before.monthlyPrice)} → ${_auditMoney(renewed.monthlyPrice)}',
+        refs: [renewed.adSpaceId, renewed.customerId],
+      );
+    }
+  }
+
+  // Taksit / tahsilat durumunu güncelle.
+  Future<void> setContractPayments(String id, List<int> states) async {
+    AuthService.guard(AppPermission.payment);
+    final before = _contracts.where((item) => item.id == id).firstOrNull;
+    await _setContractPaymentsRaw(id, states);
+    if (before == null) return;
+    final changed = <String>[];
+    for (var i = 0; i < states.length; i++) {
+      final paid = i < before.paidInstallments.length && before.paidInstallments[i];
+      final free = i < before.freeInstallments.length && before.freeInstallments[i];
+      final oldState = paid ? 1 : (free ? 2 : 0);
+      if (oldState != states[i]) {
+        changed.add(
+          '${i + 1}. taksit: ${_auditPaymentState(oldState)} → ${_auditPaymentState(states[i])}',
+        );
+      }
+    }
+    AuthService.record(
+      action: AuditAction.payment,
+      entity: AuditEntity.contract,
+      entityId: id,
+      entityName: _auditContractName(before),
+      details: changed.isEmpty
+          ? 'Tahsilat durumu kaydedildi (değişiklik yok).'
+          : changed.join(' • '),
+      refs: [before.adSpaceId, before.customerId],
+    );
+  }
+
+  // Sözleşmeyi aktif/pasif yap.
+  Future<void> setContractActive(String id, bool isActive) async {
+    AuthService.guard(AppPermission.end);
+    final before = _contracts.where((item) => item.id == id).firstOrNull;
+    await _setContractActiveRaw(id, isActive);
+    if (before != null) {
+      AuthService.record(
+        action: isActive ? AuditAction.activate : AuditAction.end,
+        entity: AuditEntity.contract,
+        entityId: id,
+        entityName: _auditContractName(before),
+        details: isActive
+            ? 'Sözleşme yeniden aktif yapıldı.'
+            : 'Sözleşme pasif yapıldı (sonlandırıldı).',
+        refs: [before.adSpaceId, before.customerId],
+      );
+    }
+  }
+
+  // ====================== Asıl işi yapan metotlar (değişmedi) ======================
+  Future<void> _saveCustomerRaw(CustomerModel customer) async {
     _customers = _upsert(
       _customers,
       customer,
@@ -970,7 +1286,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // Müşteri sil (bağlı sözleşme varsa engeller).
-  Future<void> deleteCustomer(String id) async {
+  Future<void> _deleteCustomerRaw(String id) async {
     if (_contracts.any((contract) => contract.customerId == id)) {
       throw StateError(
         'Bu müşteriye bağlı sözleşmeler var. Önce sözleşmeleri silin.',
@@ -993,7 +1309,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // Reklam alanı ekle/güncelle.
-  Future<void> saveAdSpace(AdSpaceModel adSpace) async {
+  Future<void> _saveAdSpaceRaw(AdSpaceModel adSpace) async {
     _adSpaces = _upsert(_adSpaces, adSpace, (item) => item.id);
 
     await _persistCollection('adSpaces', [adSpace]);
@@ -1001,7 +1317,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // Reklam alanı sil (aktif sözleşmesi varsa engeller).
-  Future<void> deleteAdSpace(String id) async {
+  Future<void> _deleteAdSpaceRaw(String id) async {
     if (_contracts.any(
       (contract) =>
           contract.adSpaceId == id &&
@@ -1032,7 +1348,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   // kiracı veya reklam alanı işlemleri bu kayıtlara hiçbir zaman dokunmaz.
 
   // Reklam fiyatı kaydet. Tüm fiyat alanları isteğe bağlıdır.
-  Future<void> saveAdPrice(AdPriceModel price) async {
+  Future<void> _saveAdPriceRaw(AdPriceModel price) async {
     if (!_adSpaces.any((space) => space.id == price.adSpaceId)) {
       throw StateError('Reklam alanı bulunamadı.');
     }
@@ -1047,7 +1363,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // Rezervasyon ekle/güncelle (reklam alanı başına tek rezervasyon).
-  Future<void> saveReservation(ReservationModel reservation) async {
+  Future<void> _saveReservationRaw(ReservationModel reservation) async {
     if (!_adSpaces.any((space) => space.id == reservation.adSpaceId)) {
       throw StateError('Reklam alanı bulunamadı.');
     }
@@ -1069,7 +1385,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // Rezervasyon sil.
-  Future<void> deleteReservation(String id) async {
+  Future<void> _deleteReservationRaw(String id) async {
     _reservations.removeWhere((item) => item.id == id);
     await _saveList('reservations', _reservations);
     unawaited(_deleteRemote('reservations', id));
@@ -1077,7 +1393,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // Sözleşme sil.
-  Future<void> deleteContract(String id) async {
+  Future<void> _deleteContractRaw(String id) async {
     _contracts.removeWhere((contract) => contract.id == id);
 
     await _saveList('contracts', _contracts);
@@ -1089,7 +1405,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // Sözleşme ekle/güncelle (doğrulamalarla).
-  Future<void> saveContract(ContractModel contract) async {
+  Future<void> _saveContractRaw(ContractModel contract) async {
     final existing = _contracts.where((item) => item.id == contract.id);
     final existingContract = existing.firstOrNull; // Varsa mevcut sürüm
 
@@ -1153,6 +1469,8 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
           existingContract?.history ??
           [
             ContractHistoryEntry(
+          actorUid: AuthService.currentUid, // İşlemi yapan kullanıcı
+          actorUsername: AuthService.currentUsername,
               action: ContractHistoryAction.created,
               occurredAt: DateTime.now(),
               newEndDate: contract.endDate,
@@ -1170,7 +1488,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // Sözleşmeyi sonlandırır (kapatır).
-  Future<void> markContractEnded(String id) async {
+  Future<void> _markContractEndedRaw(String id) async {
     final index = _contracts.indexWhere((item) => item.id == id);
 
     if (index < 0) {
@@ -1189,6 +1507,8 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
       history: [
         ...current.history, // Eski geçmiş
         ContractHistoryEntry(
+          actorUid: AuthService.currentUid, // İşlemi yapan kullanıcı
+          actorUsername: AuthService.currentUsername,
           action: ContractHistoryAction.ended, // "Sonlandırıldı" kaydı
           occurredAt: DateTime.now(),
           previousEndDate: current.endDate,
@@ -1208,7 +1528,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // SÖZLEŞME UZATMA
-  Future<void> renewContract(String sourceId, ContractModel renewed) async {
+  Future<void> _renewContractRaw(String sourceId, ContractModel renewed) async {
     final index = _contracts.indexWhere((item) => item.id == sourceId);
 
     if (index < 0) {
@@ -1249,6 +1569,8 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
       history: [
         ...source.history,
         ContractHistoryEntry(
+          actorUid: AuthService.currentUid, // İşlemi yapan kullanıcı
+          actorUsername: AuthService.currentUsername,
           action: ContractHistoryAction.renewed, // "Uzatıldı" kaydı
           occurredAt: DateTime.now(),
           previousEndDate: source.endDate,
@@ -1362,7 +1684,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
 
   // Sözleşmenin taksit / tahsilat (ödendi mi) durumunu günceller.
   // [states] her taksit için: 0 = ödenmedi, 1 = ödendi, 2 = bedelsiz.
-  Future<void> setContractPayments(String id, List<int> states) async {
+  Future<void> _setContractPaymentsRaw(String id, List<int> states) async {
     final index = _contracts.indexWhere((item) => item.id == id);
     if (index < 0) throw StateError('Sözleşme bulunamadı.');
     final updated = _copyContract(
@@ -1376,7 +1698,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // Sözleşmeyi aktif/pasif yapar ve geçmişe kaydeder.
-  Future<void> setContractActive(String id, bool isActive) async {
+  Future<void> _setContractActiveRaw(String id, bool isActive) async {
     final index = _contracts.indexWhere((item) => item.id == id);
     if (index < 0) throw StateError('Sözleşme bulunamadı.');
     final source = _contracts[index];
@@ -1389,6 +1711,8 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
       history: [
         ...source.history,
         ContractHistoryEntry(
+          actorUid: AuthService.currentUid, // İşlemi yapan kullanıcı
+          actorUsername: AuthService.currentUsername,
           action: isActive
               ? ContractHistoryAction.activated
               : ContractHistoryAction.ended,

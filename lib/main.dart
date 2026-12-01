@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart'; // kIsWeb ve defaultTargetPlatform iç
 import 'package:flutter/material.dart'; // Material arayüz bileşenleri (MaterialApp, Widget vb.)
 import 'package:flutter_localizations/flutter_localizations.dart'; // Türkçe tarih/metin yerelleştirmesi
 
+import 'core/services/auth_service.dart'; // Giriş, rol ve işlem günlüğü servisi
+import 'features/auth/screens/login_screen.dart'; // Giriş ekranı + saatlik oturum kapısı
 import 'core/services/app_store.dart'; // Uygulamanın tüm verisini tutan merkezi sınıf
 import 'core/services/background_sync.dart'; // Android arka plan eşitleme planlayıcısı
 // ignore: unused_import
@@ -59,6 +61,7 @@ Future<void> main() async {
     cloudError =
         'Bu platformda kayıtlar cihazda tutuluyor.'; // Kullanıcıya bilgi mesajı: veri yalnız cihazda
   }
+  final auth = await AuthService.initialize(firestore: firestore); // Kullanıcılar ve işlem logu (yerel hafıza)
   final store = await AppStore.initialize(
     // Merkezi veri deposunu oluştur ve kayıtları cihazdan yükle
     firestore: firestore, // Bulut bağlantısını depoya ver (null olabilir)
@@ -76,7 +79,7 @@ Future<void> main() async {
     WindowFocusHelper.keepMaximizedOnReopen(); // Tekrar açılışlarda da büyüt
   });
   runApp(
-    RSTDolapdereApp(store: store),
+    RSTDolapdereApp(store: store, auth: auth),
   ); // Arayüzü ekrana basar; uygulama burada başlar
   WidgetsBinding.instance.addPostFrameCallback((_) {
     // İlk çizim bittikten sonra çalışacak işi kaydet
@@ -90,8 +93,10 @@ class RSTDolapdereApp extends StatelessWidget {
   const RSTDolapdereApp({
     super.key,
     required this.store,
+    required this.auth,
   }); // Yapıcı: veri deposu zorunlu parametre
 
+  final AuthService auth; // Giriş, rol ve işlem günlüğü servisi
   final AppStore store; // Tüm ekranlara dağıtılacak veri deposu
 
   @override // Üst sınıftaki metodu ezdiğimizi belirtir
@@ -109,7 +114,12 @@ class RSTDolapdereApp extends StatelessWidget {
           SpaceBackground(child: child ?? const SizedBox.shrink()),
       themeMode: ThemeMode.dark,
 
-      home: MainLayout(key: mainLayoutKey, store: store),
+      home: AuthGate(
+        auth: auth,
+        // Her girişten sonra hatırlatma bildirimlerini (yeniden) başlat.
+        onAuthenticated: () => mainLayoutKey.currentState?.initializeReminders(),
+        builder: (context) => MainLayout(key: mainLayoutKey, store: store),
+      ),
     );
   }
 }
