@@ -45,13 +45,14 @@ class NotificationScreen extends StatelessWidget {
     final daysRemaining = DateHelper.daysUntil(contract.endDate);
     final remainingText = switch (daysRemaining) {
       0 => 'Sözleşme bugün sona eriyor.',
-      > 0 => 'Sözleşmenin bitmesine $daysRemaining gün kalıyor.',
+      > 0 =>
+        'Sözleşmenizin bitmesine $daysRemaining gün kaldı. *Uzatma işlemi yapılmazsa kendiliğinden sona erecektir.*',
       _ => 'Sözleşme ${daysRemaining.abs()} gün önce sona erdi.',
     };
     final text =
-        'RST Dolapdere sözleşme hatırlatması: '
-        '${customer?.name ?? 'Kiracı'} kiracısının ${space?.name ?? 'Reklam alanı'} '
-        'sözleşmesi ${DateFormat('dd.MM.yyyy').format(contract.endDate)} tarihinde sona eriyor. '
+        '*Dolapdere Reklam Alanı Sözleşme Hatırlatması:* '
+        "\n*Sayın:* ${customer?.name ?? 'Kiracı'}\nDolapdere Sanayi İçinde Kiralamış olduğunuz ${space?.name ?? 'Reklam alanına ait'} "
+        'Reklam sözleşmesi ${DateFormat('dd.MM.yyyy').format(contract.endDate)} tarihinde sona eriyor. '
         '$remainingText';
     final uri = Uri.https('wa.me', '/$phone', {'text': text});
     if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
@@ -146,7 +147,8 @@ class NotificationScreen extends StatelessWidget {
                     reminderOffsets: store.reminderOffsets,
                     // Sözleşmeler ekranındaki "Detayları görüntüle" ile aynı
                     // pencere; bildirimler ekranından ayrılmadan açılır.
-                    onReview: () => showContractDetails(context, store, contract),
+                    onReview: () =>
+                        showContractDetails(context, store, contract),
                     onOpenPdf: contract.hasPdf
                         ? () => openContractPdfFile(context, contract)
                         : null,
@@ -190,106 +192,113 @@ class _ReminderCard extends StatelessWidget {
     return Card(
       child: SpaceHover(
         child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 12,
-              runSpacing: 8,
-              children: [
-                Row(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 12,
+                runSpacing: 8,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.event_busy_outlined,
+                        color: AppColors.danger,
+                      ),
+                      const SizedBox(width: 12),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: titleMaxWidth),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              spaceName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '${customer?.name ?? 'Müşteri'} • ${DateFormat('dd.MM.yyyy').format(contract.endDate)}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    days == 0
+                        ? 'Bugün'
+                        : days > 0
+                        ? '$days gün'
+                        : '${days.abs()} gün geçti',
+                    style: const TextStyle(
+                      color: AppColors.danger,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(
-                      Icons.event_busy_outlined,
-                      color: AppColors.danger,
+                    if (onOpenPdf != null)
+                      IconButton(
+                        tooltip: 'Sözleşme PDF\'ini aç',
+                        onPressed: onOpenPdf,
+                        icon: const Icon(Icons.picture_as_pdf_outlined),
+                      ),
+                    TextButton.icon(
+                      onPressed: onReview,
+                      icon: const Icon(Icons.open_in_new),
+                      label: const Text('İncele'),
                     ),
-                    const SizedBox(width: 12),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: titleMaxWidth),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            spaceName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '${customer?.name ?? 'Müşteri'} • ${DateFormat('dd.MM.yyyy').format(contract.endDate)}',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
+                  ],
+                ),
+              ),
+              const Divider(height: 24),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final threshold in reminderOffsets)
+                    _ReminderChip(
+                      label: threshold == 0
+                          ? 'Son gün'
+                          : '$threshold gün kaldı',
+                      active: days <= threshold,
+                    ),
+                ],
+              ),
+              if (showWhatsapp &&
+                  (customer?.phone ?? '').trim().isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: onWhatsapp,
+                      icon: const Icon(Icons.chat_outlined),
+                      label: const Text(
+                        'Kiracıya WhatsApp ile bildirim gönder',
                       ),
                     ),
                   ],
                 ),
-                Text(
-                  days == 0
-                      ? 'Bugün'
-                      : days > 0
-                      ? '$days gün'
-                      : '${days.abs()} gün geçti',
-                  style: const TextStyle(
-                    color: AppColors.danger,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
               ],
-            ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (onOpenPdf != null)
-                    IconButton(
-                      tooltip: 'Sözleşme PDF\'ini aç',
-                      onPressed: onOpenPdf,
-                      icon: const Icon(Icons.picture_as_pdf_outlined),
-                    ),
-                  TextButton.icon(
-                    onPressed: onReview,
-                    icon: const Icon(Icons.open_in_new),
-                    label: const Text('İncele'),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 24),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final threshold in reminderOffsets)
-                  _ReminderChip(
-                    label: threshold == 0 ? 'Son gün' : '$threshold gün kala',
-                    active: days <= threshold,
-                  ),
-              ],
-            ),
-            if (showWhatsapp && (customer?.phone ?? '').trim().isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: onWhatsapp,
-                    icon: const Icon(Icons.chat_outlined),
-                    label: const Text('Kiracıya WhatsApp gönder'),
-                  ),
-                ],
-              ),
             ],
-          ],
-        ),
+          ),
         ),
       ),
     );

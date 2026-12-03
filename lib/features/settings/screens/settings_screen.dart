@@ -299,7 +299,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   String _reminderOffsetLabel(List<int> offsets) {
     final labels = offsets
-        .map((offset) => offset == 0 ? 'son gün' : '$offset gün kala')
+        .map((offset) => offset == 0 ? 'son gün' : '$offset gün kaldı')
         .join(', ');
     return labels;
   }
