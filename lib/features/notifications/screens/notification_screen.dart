@@ -9,6 +9,7 @@ import '../../../models/contract_model.dart';
 import '../../../models/customer_model.dart';
 import '../../../shared/widgets/space_hover.dart';
 import '../../records/management_screens.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 class NotificationScreen extends StatelessWidget {
   const NotificationScreen({
@@ -289,7 +290,7 @@ class _ReminderCard extends StatelessWidget {
                   children: [
                     OutlinedButton.icon(
                       onPressed: onWhatsapp,
-                      icon: const Icon(Icons.chat_outlined),
+                      icon: const FaIcon(FontAwesomeIcons.whatsapp),
                       label: const Text(
                         'Kiracıya WhatsApp ile bildirim gönder',
                       ),
